@@ -75,7 +75,9 @@ echo "Building FinTube ${TAG}"
 BUILDER_NAME="${BUILDER_NAME:-fintube-multiarch}"
 docker buildx inspect "${BUILDER_NAME}" >/dev/null 2>&1 || docker buildx create --name "${BUILDER_NAME}" --use
 docker buildx use "${BUILDER_NAME}" >/dev/null
-docker buildx build --platform "${PLATFORMS}" -t "${IMAGE_REPOSITORY}:${TAG}" -t "${IMAGE_REPOSITORY}:${LATEST_TAG}" --push "${ROOT_DIR}"
+# A fresh YTDLP_REFRESH rebuilds the yt-dlp layer, so every release ships the newest yt-dlp.
+# YTDLP_CHANNEL=nightly ./deploy/release.sh takes the nightly build instead of the latest release.
+docker buildx build --pull --build-arg "YTDLP_REFRESH=$(date -u +%Y%m%dT%H%M%SZ)" --build-arg "YTDLP_CHANNEL=${YTDLP_CHANNEL:-stable}" --platform "${PLATFORMS}" -t "${IMAGE_REPOSITORY}:${TAG}" -t "${IMAGE_REPOSITORY}:${LATEST_TAG}" --push "${ROOT_DIR}"
 
 git -C "${ROOT_DIR}" rev-parse --is-inside-work-tree >/dev/null
 git -C "${ROOT_DIR}" tag -f -a "${TAG}" -m "Release ${TAG}"
