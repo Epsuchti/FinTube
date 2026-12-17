@@ -39,7 +39,7 @@ class MaterializedVideoDownloadServiceTest {
 
     String video = "bv*[height<=1080][vcodec~='^(avc1|h264|vp0?9|av01)']";
     assertThat(command).containsSubsequence("-f", video + "+ba[acodec^=mp4a]/" + video + "+ba/b[height<=1080]/bv*+ba/b")
-        .containsSubsequence("-S", "res,fps,hdr:SDR,vcodec:h264,acodec:aac");
+        .containsSubsequence("-S", "lang,res,fps,hdr:SDR,vcodec:h264,acodec:aac");
   }
 
   @Test
@@ -50,7 +50,7 @@ class MaterializedVideoDownloadServiceTest {
 
     String video = "bv*[height<=2160][vcodec~='^(vp0?9|avc1|h264)']";
     assertThat(command).containsSubsequence("-f", video + "+ba[acodec^=mp4a]/" + video + "+ba/b[height<=2160]/bv*+ba/b")
-        .containsSubsequence("-S", "res,fps,hdr:SDR,vcodec:vp9,acodec:aac")
+        .containsSubsequence("-S", "lang,res,fps,hdr:SDR,vcodec:vp9,acodec:aac")
         .containsSubsequence("--merge-output-format", "mp4");
   }
 

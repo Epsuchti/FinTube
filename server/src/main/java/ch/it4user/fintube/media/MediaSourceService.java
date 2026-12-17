@@ -515,8 +515,13 @@ public class MediaSourceService {
         .thenComparing(Comparator.comparingDouble((Candidate c) -> c.node().path("fps").asDouble(0)).reversed())
         .thenComparing(Comparator.comparingInt(MediaSourceService::deliveryRank).reversed())
         .thenComparing(Comparator.comparingDouble(Candidate::bitrate).reversed());
-    Comparator<Candidate> audioOrder = Comparator.comparingInt(Candidate::codecRank).reversed()
-        .thenComparing(Comparator.comparingInt(MediaSourceService::audioLanguageRank).reversed())
+    // The original audio language comes first: dubbed tracks (including the
+    // one YouTube marks as "default" for the requesting region or proxy) are
+    // only used when a video has no recognisable original track.
+    String originalLanguage = originalAudioLanguage(root);
+    java.util.function.ToIntFunction<Candidate> languageRank = c -> audioLanguageRank(c.node(), originalLanguage);
+    Comparator<Candidate> audioOrder = Comparator.comparingInt(languageRank).reversed()
+        .thenComparing(Comparator.comparingInt(Candidate::codecRank).reversed())
         .thenComparing(Comparator.comparingInt((Candidate c) -> c.id().contains("drc") ? 0 : 1).reversed())
         .thenComparing(Comparator.comparingInt(MediaSourceService::aacProfileRank).reversed())
         .thenComparing(Comparator.comparingDouble(Candidate::bitrate).reversed());
@@ -527,10 +532,14 @@ public class MediaSourceService {
         .filter(this::directPlayable).filter(c -> seekable(c) || isHls(c)).sorted(audioOrder).toList();
     List<Candidate> indexableAudios = all.stream().filter(MediaSourceService::indexableAudio)
         .sorted(audioOrder).toList();
+    // Never fall back to another language when the preferred track cannot be
+    // indexed or paired: a later path (HLS, progressive) still has the original.
+    audios = bestLanguageOnly(audios, languageRank);
+    indexableAudios = bestLanguageOnly(indexableAudios, languageRank);
     if (LOG.isDebugEnabled()) {
       LOG.debug("event=MEDIA_SOURCE_VIDEO_ORDER video={} order={}", videoId,
           videos.stream().limit(12).map(MediaSourceService::describe).toList());
-      LOG.debug("event=MEDIA_SOURCE_AUDIO_ORDER video={} indexable={} hls={}", videoId,
+      LOG.debug("event=MEDIA_SOURCE_AUDIO_ORDER video={} originalLanguage={} indexable={} hls={}", videoId, originalLanguage,
           indexableAudios.stream().map(MediaSourceService::describe).toList(), audios.stream().map(MediaSourceService::describe).toList());
     }
     if (indexableAudios.isEmpty())
@@ -988,11 +997,59 @@ public class MediaSourceService {
     };
   }
 
-  private static int audioLanguageRank(Candidate candidate) {
-    int preference = candidate.node().path("language_preference").asInt(-1);
-    if (preference >= 0) return preference;
-    String note = candidate.node().path("format_note").asText("").toLowerCase(Locale.ROOT);
-    return note.contains("original") || note.contains("default") ? 1 : 0;
+  /**
+   * Language of the original audio: the track yt-dlp marks as original
+   * (language_preference 10 or "original" in the note), else the video's
+   * declared language. Null when unknown (for example single-track videos).
+   */
+  static String originalAudioLanguage(JsonNode root) {
+    for (JsonNode f : root.path("formats")) {
+      String language = baseLanguage(f);
+      if (language != null && isOriginalTrack(f)) return language;
+    }
+    String declared = root.path("language").asText("").trim();
+    return declared.isEmpty() ? null : baseLanguage(declared);
+  }
+
+  /**
+   * Higher is better: original track, other formats in the original
+   * language, YouTube's "default" track when the original is unknown,
+   * unlabelled tracks, dubbed tracks, descriptive audio.
+   */
+  static int audioLanguageRank(JsonNode format, String originalLanguage) {
+    int preference = format.path("language_preference").asInt(-1);
+    String note = format.path("format_note").asText("").toLowerCase(Locale.ROOT);
+    String raw = format.path("language").asText("").toLowerCase(Locale.ROOT);
+    if (preference <= -10 || note.contains("descriptive") || raw.endsWith("-desc")) return 0;
+    if (isOriginalTrack(format)) return 5;
+    String language = baseLanguage(format);
+    if (originalLanguage != null && language != null) return originalLanguage.equals(language) ? 4 : 1;
+    if (note.contains("dubbed")) return 1;
+    if (preference >= 5 || note.contains("default")) return 3;
+    return 2;
+  }
+
+  private static boolean isOriginalTrack(JsonNode format) {
+    return format.path("language_preference").asInt(-1) >= 10
+        || format.path("format_note").asText("").toLowerCase(Locale.ROOT).contains("original");
+  }
+
+  private static String baseLanguage(JsonNode format) {
+    JsonNode value = format.path("language");
+    return value.isTextual() ? baseLanguage(value.asText()) : null;
+  }
+
+  private static String baseLanguage(String language) {
+    String trimmed = language == null ? "" : language.trim().toLowerCase(Locale.ROOT);
+    if (trimmed.isEmpty() || "none".equals(trimmed)) return null;
+    int dash = trimmed.indexOf('-');
+    return dash > 0 ? trimmed.substring(0, dash) : trimmed;
+  }
+
+  private static List<Candidate> bestLanguageOnly(List<Candidate> sorted, java.util.function.ToIntFunction<Candidate> rank) {
+    if (sorted.isEmpty()) return sorted;
+    int best = rank.applyAsInt(sorted.getFirst());
+    return sorted.stream().filter(c -> rank.applyAsInt(c) == best).toList();
   }
 
   private static int aacProfileRank(Candidate candidate) {

@@ -348,11 +348,11 @@ public class MaterializedVideoDownloadService {
         return video + "+ba[acodec^=mp4a]/" + video + "+ba/b" + height + "/bv*+ba/b";
     }
 
-    /** Resolution first, then frame rate and SDR; the user's first codec breaks ties. */
+    /** Original audio language first (only audio formats differ in it), then resolution, frame rate and SDR; the user's first codec breaks ties. */
     static String formatSort(MediaPreferences preferences) {
         String first = allowedVideoCodecs(preferences).iterator().next();
         String codec = switch (first) { case "vp9" -> "vp9"; case "av1" -> "av01"; default -> "h264"; };
-        return "res,fps,hdr:SDR,vcodec:" + codec + ",acodec:aac";
+        return "lang,res,fps,hdr:SDR,vcodec:" + codec + ",acodec:aac";
     }
 
     private static String heightFilter(MediaPreferences preferences, Map<String, String> settings) {
