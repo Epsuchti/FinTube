@@ -370,6 +370,53 @@ class FragmentManagerTest {
   }
 
   @Test
+  void audioLanguageRankPrefersOriginalOverRegionalDefaultDub() throws Exception {
+    var mapper = new ObjectMapper();
+    // No track flagged as original; YouTube marked the Dutch dub as default
+    // (for example because of the proxy's region). The declared language wins.
+    var root = mapper.readTree("""
+        {"language":"en","formats":[
+          {"format_id":"140-0","vcodec":"none","acodec":"mp4a.40.2","language":"nl","language_preference":5,"format_note":"Dutch (default), medium"},
+          {"format_id":"140-1","vcodec":"none","acodec":"mp4a.40.2","language":"en-US","language_preference":-1,"format_note":"American English, medium"},
+          {"format_id":"140-2","vcodec":"none","acodec":"mp4a.40.2","language":"de","language_preference":-1,"format_note":"German, medium"}
+        ]}""");
+    String original = MediaSourceService.originalAudioLanguage(root);
+    assertEquals("en", original);
+    var formats = root.path("formats");
+    int dutch = MediaSourceService.audioLanguageRank(formats.get(0), original);
+    int english = MediaSourceService.audioLanguageRank(formats.get(1), original);
+    int german = MediaSourceService.audioLanguageRank(formats.get(2), original);
+    assertTrue(english > dutch, "original language must beat the regional default dub");
+    assertEquals(dutch, german);
+
+    // A flagged original track decides even if the declared language differs.
+    var flagged = mapper.readTree("""
+        {"language":"nl","formats":[
+          {"format_id":"233-0","vcodec":"none","language":"nl","format_note":"Nederlands - dubbed"},
+          {"format_id":"233-1","vcodec":"none","language":"en","format_note":"English - original (original)"},
+          {"format_id":"140-1","vcodec":"none","language":"en","language_preference":-1,"format_note":"English, medium"}
+        ]}""");
+    String flaggedOriginal = MediaSourceService.originalAudioLanguage(flagged);
+    assertEquals("en", flaggedOriginal);
+    assertTrue(MediaSourceService.audioLanguageRank(flagged.path("formats").get(2), flaggedOriginal)
+        > MediaSourceService.audioLanguageRank(flagged.path("formats").get(0), flaggedOriginal));
+  }
+
+  @Test
+  void sourceSelectorDoesNotFallBackToDubbedAudioWhenOriginalCannotBePaired() throws Exception {
+    MediaSourceService service = new MediaSourceService(settings, mediaSources);
+    var root = new ObjectMapper().readTree("""
+        {"duration":12,"language":"en","formats":[
+          {"format_id":"136","height":720,"vcodec":"avc1.4d401f","acodec":"none","ext":"mp4","url":"http://video","fragments":[{"url":"http://video/0","duration":6},{"url":"http://video/1","duration":6}]},
+          {"format_id":"140-0","height":0,"vcodec":"none","acodec":"mp4a.40.2","ext":"m4a","language":"nl","language_preference":5,"format_note":"Dutch (default)","url":"http://audio-nl","fragments":[{"url":"http://audio-nl/0","duration":6},{"url":"http://audio-nl/1","duration":6}]},
+          {"format_id":"140-1","height":0,"vcodec":"none","acodec":"mp4a.40.2","ext":"m4a","language":"en","language_preference":10,"format_note":"English original","url":"http://audio-en","fragments":[{"url":"http://audio-en/0","duration":4},{"url":"http://audio-en/1","duration":4},{"url":"http://audio-en/2","duration":4}]}
+        ]}""");
+
+    assertThrows(IllegalStateException.class, () -> service.select(root),
+        "the Dutch dub must not replace an original track whose timeline does not match");
+  }
+
+  @Test
   void unavailableStreamTimestampFallsBackToUnshiftedRemux() {
     assertNull(FragmentManager.parseStreamStart("N/A"));
     assertNull(FragmentManager.parseStreamStart(""));
