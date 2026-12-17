@@ -53,7 +53,7 @@ public class MediaSourceService {
   private static final long MAX_INDEX_BYTES = 8L * 1024 * 1024;
   // Included in persisted source policy so a selector change invalidates
   // existing, still-unexpired low-quality selections after deployment.
-  private static final String SELECTOR_POLICY_VERSION = "selector-v3";
+  private static final String SELECTOR_POLICY_VERSION = "selector-v4";
   private static final double TIMELINE_TOLERANCE_SECONDS = 0.250d;
   private static final Duration PROBE_TIMEOUT = Duration.ofMinutes(2);
   private static final Logger LOG = LoggerFactory.getLogger(MediaSourceService.class);
@@ -533,9 +533,14 @@ public class MediaSourceService {
     List<Candidate> indexableAudios = all.stream().filter(MediaSourceService::indexableAudio)
         .sorted(audioOrder).toList();
     // Never fall back to another language when the preferred track cannot be
-    // indexed or paired: a later path (HLS, progressive) still has the original.
-    audios = bestLanguageOnly(audios, languageRank);
-    indexableAudios = bestLanguageOnly(indexableAudios, languageRank);
+    // indexed or paired. The best language is decided across every audio
+    // format: YouTube may offer the original only in one delivery (for
+    // example only as HLS, or only as a DRC variant some clients omit), and
+    // a path without it must give way to one that has it.
+    int bestLanguage = all.stream().filter(c -> c.hasAudio() && !c.hasVideo()).filter(c -> "aac".equals(c.audioCodec()))
+        .mapToInt(languageRank).max().orElse(Integer.MIN_VALUE);
+    audios = audios.stream().filter(c -> languageRank.applyAsInt(c) == bestLanguage).toList();
+    indexableAudios = indexableAudios.stream().filter(c -> languageRank.applyAsInt(c) == bestLanguage).toList();
     if (LOG.isDebugEnabled()) {
       LOG.debug("event=MEDIA_SOURCE_VIDEO_ORDER video={} order={}", videoId,
           videos.stream().limit(12).map(MediaSourceService::describe).toList());
@@ -547,7 +552,7 @@ public class MediaSourceService {
     java.util.Map<String, Candidate> timelines = new java.util.HashMap<>();
     java.util.Map<String, Object> indexes = new java.util.HashMap<>();
     for (Candidate videoCandidate : videos) {
-      if (indexableVideo(videoCandidate)) {
+      if (indexableVideo(videoCandidate) && !indexableAudios.isEmpty()) {
         Source indexed = indexedSource(root, videoCandidate, indexableAudios, everything, ceiling, preferences, indexes);
         if (indexed != null) return indexed;
         LOG.debug("event=MEDIA_SOURCE_CANDIDATE_SKIPPED video={} format={} path=indexed", videoId, describe(videoCandidate));
@@ -593,7 +598,8 @@ public class MediaSourceService {
         .filter(this::directPlayable).filter(c -> !isHls(c)).filter(c -> parts(c.node()).isEmpty()).sorted(videoOrder).toList();
     List<Candidate> completeAudios = all.stream().filter(c -> c.hasAudio() && !c.hasVideo())
         .filter(c -> "aac".equals(c.audioCodec())).filter(this::directPlayable).filter(c -> !isHls(c))
-        .filter(c -> parts(c.node()).isEmpty()).sorted(audioOrder).toList();
+        .filter(c -> parts(c.node()).isEmpty()).filter(c -> languageRank.applyAsInt(c) == bestLanguage)
+        .sorted(audioOrder).toList();
     if (!completeVideos.isEmpty() && !completeAudios.isEmpty()) {
       LOG.warn("event=MEDIA_SOURCE_SINGLE_SEGMENT_FALLBACK video={} audio={} height={}",
           completeVideos.getFirst().id(), completeAudios.getFirst().id(), completeVideos.getFirst().height());
@@ -1044,12 +1050,6 @@ public class MediaSourceService {
     if (trimmed.isEmpty() || "none".equals(trimmed)) return null;
     int dash = trimmed.indexOf('-');
     return dash > 0 ? trimmed.substring(0, dash) : trimmed;
-  }
-
-  private static List<Candidate> bestLanguageOnly(List<Candidate> sorted, java.util.function.ToIntFunction<Candidate> rank) {
-    if (sorted.isEmpty()) return sorted;
-    int best = rank.applyAsInt(sorted.getFirst());
-    return sorted.stream().filter(c -> rank.applyAsInt(c) == best).toList();
   }
 
   private static int aacProfileRank(Candidate candidate) {

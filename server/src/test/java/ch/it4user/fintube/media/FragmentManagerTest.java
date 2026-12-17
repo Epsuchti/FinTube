@@ -417,6 +417,28 @@ class FragmentManagerTest {
   }
 
   @Test
+  void originalAudioOnlyInHlsWinsOverIndexableDub() throws Exception {
+    MediaSourceService service = new MediaSourceService(settings, mediaSources);
+    when(settings.value("stream_quality")).thenReturn("1080");
+    String base = "http://127.0.0.1:" + server.getAddress().getPort();
+    // The HTTPS list holds only a dub (the original exists there only as a
+    // DRC variant this client did not return); HLS carries the original.
+    var root = new ObjectMapper().readTree("""
+        {"duration":12,"formats":[
+          {"format_id":"137","width":1920,"height":1080,"fps":30,"tbr":4000,"vcodec":"avc1.640028","acodec":"none","ext":"mp4","protocol":"https","url":"%1$s/adaptive/h264.mp4"},
+          {"format_id":"140-0","vcodec":"none","acodec":"mp4a.40.2","abr":129,"ext":"m4a","protocol":"https","language":"pl","language_preference":-1,"format_note":"Polish, medium","url":"%1$s/adaptive/aac.m4a"},
+          {"format_id":"312","height":1080,"vcodec":"avc1.640020","acodec":"none","ext":"mp4","protocol":"m3u8_native","url":"%1$s/video.m3u8"},
+          {"format_id":"233-1","height":0,"vcodec":"none","acodec":null,"ext":"mp4","protocol":"m3u8_native","language":"pl","format_note":"Polish - dubbed","url":"%1$s/audio.m3u8"},
+          {"format_id":"233-2","height":0,"vcodec":"none","acodec":null,"ext":"mp4","protocol":"m3u8_native","language":"en","format_note":"English - original (original)","url":"%1$s/audio.m3u8"}
+        ]}
+        """.formatted(base));
+
+    MediaSourceService.Source selected = service.select(root);
+
+    assertEquals("312+233-2-tsv6", selected.format(), "the English original must win over the indexable Polish dub");
+  }
+
+  @Test
   void unavailableStreamTimestampFallsBackToUnshiftedRemux() {
     assertNull(FragmentManager.parseStreamStart("N/A"));
     assertNull(FragmentManager.parseStreamStart(""));
@@ -447,7 +469,7 @@ class FragmentManagerTest {
   @Test
   void persistedSourceSurvivesServiceRecreation() throws Exception {
     String json = """
-        {"format":"137","videoFormat":"137","duration":12,"targetDuration":6,"videoCodec":"h264","audioCodec":"aac","container":"mp4","progressive":true,"bandwidth":8000000,"codecs":"avc1.640028,mp4a.40.2","selectionPolicy":"selector-v3|720|h264,vp9|aac,opus||",
+        {"format":"137","videoFormat":"137","duration":12,"targetDuration":6,"videoCodec":"h264","audioCodec":"aac","container":"mp4","progressive":true,"bandwidth":8000000,"codecs":"avc1.640028,mp4a.40.2","selectionPolicy":"selector-v4|720|h264,vp9|aac,opus||",
          "fragments":[{"id":"v0","url":"http://persisted/0","seconds":6},{"id":"v1","url":"http://persisted/1","seconds":6}]}""";
     mediaSources.save(new MediaSourceEntity("VIDEO1", "137", json, 12, null, java.time.Instant.now().toString()));
     MediaSourceService.Source loaded = new MediaSourceService(settings, mediaSources).source("VIDEO1");
